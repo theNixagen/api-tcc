@@ -12,6 +12,7 @@ services:
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       REDIS_URL: redis://redis:6379/0
+      CORS_ORIGINS: ${CORS_ORIGINS-http://localhost:5173,http://127.0.0.1:5173}
       PYTHONUNBUFFERED: "1"
       JWT_SECRET: ${JWT_SECRET}
       ACCESS_TOKEN_MINUTES: ${ACCESS_TOKEN_MINUTES}

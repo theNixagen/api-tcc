@@ -71,44 +71,18 @@ Camadas:
 
 ## Configuracao
 
-Para rodar tudo via Docker, use `.env.example`:
+O backend usa o `.env` da raiz tanto no Docker quanto na execução local.
+Se ainda não tiver esse arquivo, copie o modelo.
 
-```env
-POSTGRES_DB=alpr
-POSTGRES_USER=alpr
-POSTGRES_PASSWORD=alpr
-POSTGRES_HOST=postgres
-POSTGRES_PORT=5432
-
-API_PORT=8000
-REDIS_URL=redis://redis:6379/0
-
-JWT_SECRET=troque-essa-chave-em-producao
-ACCESS_TOKEN_MINUTES=15
-REFRESH_TOKEN_DAYS=7
-ADMIN_USERNAME=admin
-ADMIN_PASSWORD=admin123
+```bash
+cp .env.example .env
 ```
 
-Para desenvolvimento local, onde a API roda no seu `.venv` e apenas PostgreSQL/Redis rodam no Compose, use `.env.development.local`:
-
-```env
-POSTGRES_DB=alpr
-POSTGRES_USER=alpr
-POSTGRES_PASSWORD=alpr
-POSTGRES_HOST=localhost
-POSTGRES_PORT=5432
-
-DATABASE_URL=postgresql://alpr:alpr@localhost:5432/alpr
-API_PORT=8000
-REDIS_URL=redis://localhost:6377/0
-
-JWT_SECRET=troque-essa-chave-em-producao
-ACCESS_TOKEN_MINUTES=15
-REFRESH_TOKEN_DAYS=7
-ADMIN_USERNAME=admin
-ADMIN_PASSWORD=admin123
-```
+Na execução local, a API acessa o PostgreSQL em `localhost:5433` e o Redis em
+`localhost:6377`. Para apontar a API local para outro PostgreSQL, ajuste as
+variáveis `POSTGRES_*` ou informe `DATABASE_URL` no `.env`.
+Dentro do Docker, o Compose configura os endereços internos
+`postgres:5432` e `redis:6379`.
 
 Em producao, troque obrigatoriamente:
 
@@ -124,13 +98,7 @@ python -c "import secrets; print(secrets.token_urlsafe(32))"
 
 ## Opcao 1: Rodar Tudo Com Docker
 
-Crie o `.env` a partir do exemplo Docker:
-
-```bash
-cp .env.example .env
-```
-
-Suba todos os servicos:
+Com o `.env` configurado, suba todos os serviços.
 
 ```bash
 docker compose up --build
@@ -168,14 +136,14 @@ A imagem Docker já inclui o modelo baixado durante o build.
 Suba apenas PostgreSQL e Redis:
 
 ```bash
-docker compose -f compose.yml --env-file .env.development.local up -d --force-recreate postgres redis
-docker compose -f compose.yml --env-file .env.development.local ps
+docker compose up -d postgres redis
+docker compose ps
 ```
 
 Se o Docker negar acesso ao socket, execute com `sudo` ou adicione seu usuario ao grupo `docker`:
 
 ```bash
-sudo docker compose -f compose.yml --env-file .env.development.local up -d --force-recreate postgres redis
+sudo docker compose up -d postgres redis
 sudo usermod -aG docker "$USER"
 ```
 
@@ -190,13 +158,13 @@ python scripts/migrate.py && uvicorn app.main:app --reload --host 0.0.0.0 --port
 
 A API fica em `http://localhost:8000`.
 O PostgreSQL de desenvolvimento fica publicado em `localhost:5433`, para evitar conflito com algum Postgres local em `5432`.
-Se a migracao falhar com `Connection refused`, rode `docker compose -f compose.yml --env-file .env.development.local ps` e tente de novo quando `alpr-postgres` estiver `healthy`.
+Se a migracao falhar com `Connection refused`, rode `docker compose ps` e tente de novo quando `alpr-postgres` estiver `healthy`.
 
 Se o Postgres ja tiver sido criado antes com outra senha, e voce nao precisar manter os dados locais, recrie o volume:
 
 ```bash
-docker compose -f compose.yml --env-file .env.development.local down -v
-docker compose -f compose.yml --env-file .env.development.local up -d --force-recreate postgres redis
+docker compose down -v
+docker compose up -d postgres redis
 python scripts/migrate.py
 ```
 
@@ -678,7 +646,6 @@ Para servir o frontend diretamente no Nginx existente no servidor, veja
 .venv/bin/python -m py_compile app/main.py app/api/deps.py app/api/routes/*.py app/services/*.py app/db/*.py app/core/*.py scripts/migrate.py
 .venv/bin/python -m unittest discover -s tests
 docker compose config
-docker compose -f compose.yml --env-file .env.development.local config
 ```
 
 ## Seguranca
