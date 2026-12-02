@@ -5,19 +5,7 @@ O frontend fica na raiz de um dominio ou subdominio exclusivo.
 
 ## Build
 
-Na raiz do projeto, gere os arquivos usando apenas Docker:
-
-```bash
-mkdir -p frontend/dist
-LOCAL_UID=$(id -u) LOCAL_GID=$(id -g) docker compose -f compose.frontend.yml run --rm --build frontend-build
-```
-
-O container Node instala as dependencias na imagem, gera os arquivos em
-`frontend/dist/` no host e termina. Nao inicia o backend nem um servidor web.
-O UID/GID evita gerar arquivos pertencentes ao root no Linux. Cada build
-substitui o conteudo anterior de `dist/`; copie-o ao Nginx depois de concluir.
-
-Se preferir usar Node instalado na maquina:
+Com Node instalado, execute na raiz do projeto.
 
 ```bash
 cd frontend
@@ -25,7 +13,8 @@ npm ci
 npm run build:server
 ```
 
-O comando gera `frontend/dist/` com `VITE_API_URL=/api`, mesmo se `.env.local`
+O comando gera `frontend/dist/` com `VITE_API_URL=/api`. O Git ignora essa pasta.
+O build usa `/api` mesmo se `.env.local`
 apontar para localhost. Essa variavel e usada durante o build, nao em runtime.
 Nenhuma variavel adicional e necessaria no backend para essa configuracao.
 Como frontend e API usam o mesmo dominio, nao e necessario configurar CORS.
@@ -71,10 +60,25 @@ Substitua o nome da rede pelo encontrado no inspect.
 
 ## Configuracao do dominio
 
-O arquivo `frontend/nginx.conf` e um exemplo de bloco `server` para o dominio
-`alpr.exemplo.com`. Ajuste o dominio e incorpore `root`, `index`,
-`client_max_body_size` e os dois blocos `location` ao seu `server` existente,
-preservando certificados e configuracao HTTPS. Substitua locais duplicados.
+Adicione as diretivas abaixo ao bloco `server` do domínio no Nginx existente,
+preservando a configuração de HTTPS. Substitua os blocos `location` duplicados.
+
+```nginx
+root /usr/share/nginx/html/alpr;
+index index.html;
+client_max_body_size 11m;
+
+location /api/ {
+    proxy_pass http://alpr-api:8000/;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+
+location / {
+    try_files $uri $uri/ /index.html;
+}
+```
 
 `proxy_pass http://alpr-api:8000/` remove o prefixo `/api/` antes de encaminhar
 ao backend. `localhost` dentro do container Nginx apontaria para o proprio Nginx.

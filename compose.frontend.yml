@@ -1,9 +1,0 @@
-name: alpr-frontend-build
-
-services:
-  frontend-build:
-    build:
-      context: ./frontend
-    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
-    volumes:
-      - ./frontend/dist:/app/dist

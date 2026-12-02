@@ -6,5 +6,7 @@ mise.toml
 imagens
 .env.development.local
 frontend/.env.local
+node_modules/
+/frontend/dist/
 /logs/
 /capturas_portaria/
