@@ -7,3 +7,4 @@ imagens
 .env.development.local
 frontend/.env.local
 /logs/
+/capturas_portaria/
