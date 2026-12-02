@@ -20,7 +20,6 @@ RUN pip install --upgrade pip \
 COPY app ./app
 RUN python -c "import app.services.plate_ocr"
 
-COPY gerar_camera_secret.py .
 COPY models ./models
 
 EXPOSE 8000

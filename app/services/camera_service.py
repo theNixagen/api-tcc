@@ -1,5 +1,4 @@
 import hashlib
-import secrets
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -7,10 +6,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.camera import Camera
-
-
-def gerar_camera_secret() -> str:
-    return secrets.token_urlsafe(32)
 
 
 def hash_camera_secret(secret: str) -> str:

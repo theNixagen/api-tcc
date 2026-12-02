@@ -353,24 +353,15 @@ Resposta:
 
 Cada câmera tem uma chave própria de 256 bits. O banco armazena somente o hash SHA-256 desse secret.
 
-### Gerar Secret
+### Gerar a chave pelo painel
 
-```bash
-.venv/bin/python gerar_camera_secret.py
-```
+Na aba **Câmeras**, clique em **Gerar chave**. O painel mostra o secret e
+preenche o hash. Copie o secret para `CAMERA_SECRET` no `.env.deteccao` da
+câmera antes de concluir o cadastro.
 
-Saida:
+### Cadastrar pela API
 
-```text
-secret=<valor_para_a_camera>
-chave_hash=<valor_para_cadastrar_no_backend>
-```
-
-Guarde o `secret` na câmera. Cadastre apenas o `chave_hash` no backend.
-
-### Cadastrar Hash
-
-Somente `admin`.
+O cadastro exige acesso de `admin` e recebe o hash SHA-256 do secret.
 
 ```http
 POST /cameras
@@ -684,7 +675,7 @@ Para servir o frontend diretamente no Nginx existente no servidor, veja
 ## Validacoes de Desenvolvimento
 
 ```bash
-.venv/bin/python -m py_compile app/main.py app/api/deps.py app/api/routes/*.py app/services/*.py app/db/*.py app/core/*.py scripts/migrate.py gerar_camera_secret.py
+.venv/bin/python -m py_compile app/main.py app/api/deps.py app/api/routes/*.py app/services/*.py app/db/*.py app/core/*.py scripts/migrate.py
 .venv/bin/python -m unittest discover -s tests
 docker compose config
 docker compose -f compose.yml --env-file .env.development.local config

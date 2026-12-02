@@ -20,7 +20,7 @@ from app.services.auth_service import (
 )
 from app.api.routes.auth import logout, refresh
 from app.schemas.auth import RefreshRequest
-from app.services.camera_service import gerar_camera_secret, hash_camera_secret
+from app.services.camera_service import hash_camera_secret
 
 
 class FakeRedis:
@@ -144,13 +144,11 @@ class PapelTest(unittest.TestCase):
 
 
 class CameraSecretTest(unittest.TestCase):
-    def test_gera_secret_de_256_bits_e_hash_sha256(self) -> None:
-        secret = gerar_camera_secret()
-        chave_hash = hash_camera_secret(secret)
-
-        self.assertGreaterEqual(len(secret), 43)
-        self.assertEqual(len(chave_hash), 64)
-        int(chave_hash, 16)
+    def test_hash_da_chave_usa_sha256_hexadecimal(self) -> None:
+        self.assertEqual(
+            hash_camera_secret("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        )
 
     def test_rejeita_camera_sem_chave(self) -> None:
         with self.assertRaises(HTTPException):
