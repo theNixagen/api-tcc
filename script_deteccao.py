@@ -12,13 +12,16 @@ Execucao:   python script_deteccao.py
 Teclas:     Q ou ESC = sair | S = salvar frame manualmente
 """
 
-import json
+import os
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+from edge.sincronizacao import Sincronizador, salvar_json
 
 import cv2
 import requests
@@ -46,8 +49,9 @@ MIN_GROWTH = 1.06              # >=6% de crescimento durante confirmacao
 
 OUTPUT_DIR = Path("capturas_portaria")
 config = dotenv_values(Path(__file__).with_name(".env.deteccao"), interpolate=False)
-API_URL = config.get("API_URL") or "http://localhost:8000"
+API_URL = config.get("API_URL") or "http://127.0.0.1:8000"
 CAMERA_SECRET = config.get("CAMERA_SECRET") or config.get("CLIENTE_SECRET") or ""
+RETENCAO_LOCAL_DIAS = int(config.get("CAPTURE_RETENTION_DAYS") or "7")
 # ------------------------------------
 
 
@@ -73,6 +77,7 @@ class LatestCamera:
         self.lock = threading.Lock()
         self.frame = None
         self.sequence = 0
+        self.capturado_em = None
         self.running = True
         self.error = None
         self.worker = threading.Thread(target=self._run, daemon=True)
@@ -87,6 +92,7 @@ class LatestCamera:
                     break
                 with self.lock:
                     self.frame = frame
+                    self.capturado_em = datetime.now().astimezone()
                     self.sequence += 1
         finally:
             self.running = False
@@ -95,8 +101,8 @@ class LatestCamera:
     def get_latest(self):
         with self.lock:
             if self.frame is None:
-                return self.sequence, None
-            return self.sequence, self.frame.copy()
+                return self.sequence, None, None
+            return self.sequence, self.frame.copy(), self.capturado_em
 
     def stop(self):
         self.running = False
@@ -104,13 +110,17 @@ class LatestCamera:
 
 
 def send_capture(original_path, json_path, metadata):
+    data = {"capturado_em": metadata["capturado_em"]}
+    if "captura_id" in metadata:
+        data["captura_id"] = metadata["captura_id"]
     try:
         with original_path.open("rb") as image:
             response = requests.post(
                 f"{API_URL.rstrip('/')}/alpr",
                 headers={"X-Camera-Secret": CAMERA_SECRET},
                 files={"imagem": (original_path.name, image, "image/jpeg")},
-                data={"capturado_em": metadata["capturado_em"]},
+                data=data,
+                allow_redirects=False,
                 timeout=(5, 20),
             )
         response.raise_for_status()
@@ -122,18 +132,20 @@ def send_capture(original_path, json_path, metadata):
         metadata["envio"] = {"status": "aceita", "leitura_id": leitura["id"]}
         print(f"[FILA] Leitura {leitura['id']} aceita -> {original_path}")
     except (requests.RequestException, ValueError, KeyError, OSError) as error:
-        # Um timeout pode ocorrer depois da aceitacao; reenviar poderia duplicar a leitura.
+        # O identificador persistido permite repetir o envio com segurança.
         metadata["envio"] = {"status": "erro", "erro": str(error)}
         print(f"[ENVIO FALHOU] {original_path}: {error}. Captura preservada no disco.")
     try:
-        json_path.write_text(json.dumps(metadata, indent=2, ensure_ascii=False), encoding="utf-8")
+        salvar_json(json_path, metadata)
     except OSError as error:
         print(f"[JSON FALHOU] {json_path}: {error}")
+        return False
+    return metadata["envio"]["status"] == "aceita"
 
 
-def save_capture(frame, box, vehicle_id, vehicle_name, confidence, sender):
+def save_capture(frame, box, vehicle_id, vehicle_name, confidence, sender, capturado_em=None):
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    now = datetime.now().astimezone()
+    now = capturado_em or datetime.now().astimezone()
     prefix = f"{now:%Y%m%d_%H%M%S_%f}_id{vehicle_id}_{vehicle_name}"
     original_path = OUTPUT_DIR / f"{prefix}.jpg"
     crop_path = OUTPUT_DIR / f"{prefix}_recorte.jpg"
@@ -154,6 +166,7 @@ def save_capture(frame, box, vehicle_id, vehicle_name, confidence, sender):
 
     metadata = {
         "capturado_em": now.isoformat(),
+        "captura_id": str(uuid4()),
         "track_id": vehicle_id,
         "classe": vehicle_name,
         "confianca": round(confidence, 4),
@@ -163,18 +176,29 @@ def save_capture(frame, box, vehicle_id, vehicle_name, confidence, sender):
         "resolucao_original": [width, height],
         "envio": {"status": "pendente"},
     }
-    json_path.write_text(json.dumps(metadata, indent=2, ensure_ascii=False), encoding="utf-8")
+    salvar_json(json_path, metadata)
     print(f"[CAPTURA] ID={vehicle_id} {vehicle_name} {confidence:.0%} -> {original_path}")
     sender.submit(send_capture, original_path, json_path, metadata)
     return True
 
 
 def main():
+    os.umask(0o077)
     if not CAMERA_SECRET:
         raise RuntimeError("Defina CAMERA_SECRET no .env.deteccao com a chave da câmera cadastrada na API.")
+    url = urlsplit(API_URL)
+    if url.scheme != "https" and not (url.scheme == "http" and url.hostname in ("localhost", "127.0.0.1", "::1")):
+        raise RuntimeError("Use uma API_URL HTTPS para o servidor remoto.")
+    if not url.hostname or url.username or url.password or url.query or url.fragment:
+        raise RuntimeError("API_URL deve ser a URL base da API.")
     model = YOLO(MODEL_PATH)
-    camera = LatestCamera(CAMERA_SOURCE)
-    sender = ThreadPoolExecutor(max_workers=1)
+    sender = Sincronizador(OUTPUT_DIR, send_capture, API_URL, CAMERA_SECRET, RETENCAO_LOCAL_DIAS)
+    try:
+        camera = LatestCamera(CAMERA_SOURCE)
+    except Exception:
+        sender.informar_falha("Não foi possível abrir a câmera")
+        sender.shutdown()
+        raise
 
     # Estados por ID. ByteTrack pode trocar o ID apos perder o objeto.
     # Capturados permanece durante esta execucao; contadores antigos sao limpos.
@@ -188,9 +212,10 @@ def main():
     print("S=salvar frame manual | Q/ESC=sair")
     try:
         while True:
-            sequence, frame = camera.get_latest()
+            sequence, frame, capturado_em = camera.get_latest()
             if frame is None or sequence == last_sequence:
                 if not camera.running:
+                    sender.informar_falha(camera.error or "Captura interrompida")
                     print(camera.error or "Captura finalizada.")
                     break
                 time.sleep(0.005)
@@ -253,7 +278,7 @@ def main():
                             grown = area_fraction >= state["initial_area"] * MIN_GROWTH
                             if state["count"] >= CONFIRM_FRAMES and (not REQUIRE_APPROACH or grown):
                                 if save_capture(original, box, vehicle_id,
-                                                VEHICLE_CLASSES[class_id], confidence, sender):
+                                                VEHICLE_CLASSES[class_id], confidence, sender, capturado_em):
                                     captured_ids.add(vehicle_id)
                                     pending.pop(vehicle_id, None)
                         else:

@@ -1,4 +1,4 @@
-fastapi
+fastapi>=0.118,<1
 uvicorn[standard]
 python-multipart
 opencv-python-headless
@@ -9,3 +9,5 @@ python-dotenv
 sqlalchemy
 psycopg2-binary
 redis
+minio>=7.2,<8
+cryptography

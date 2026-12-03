@@ -25,9 +25,9 @@ router = APIRouter(tags=["cameras"])
 def criar_camera_rota(
     dados: CameraCreateRequest,
     db: Session = Depends(get_db),
-    _: UsuarioAutenticado = Depends(exigir_papeis("admin")),
+    responsavel: UsuarioAutenticado = Depends(exigir_papeis("admin")),
 ) -> CameraResponse:
-    camera = criar_camera_service(db, dados.nome, dados.chave_hash, dados.direcao)
+    camera = criar_camera_service(db, dados.nome, dados.chave_hash, dados.direcao, portaria_id=dados.portaria_id, responsavel=responsavel)
     return CameraResponse.model_validate(camera)
 
 
@@ -44,9 +44,9 @@ def editar_camera(
     camera_id: int,
     dados: CameraUpdateRequest,
     db: Session = Depends(get_db),
-    _: UsuarioAutenticado = Depends(exigir_papeis("admin")),
+    responsavel: UsuarioAutenticado = Depends(exigir_papeis("admin")),
 ) -> CameraResponse:
-    camera = editar_camera_service(db, camera_id, dados.nome, dados.ativo, dados.direcao)
+    camera = editar_camera_service(db, camera_id, dados.nome, dados.ativo, dados.direcao, portaria_id=dados.portaria_id, responsavel=responsavel)
     return CameraResponse.model_validate(camera)
 
 
@@ -54,6 +54,6 @@ def editar_camera(
 def excluir_camera(
     camera_id: int,
     db: Session = Depends(get_db),
-    _: UsuarioAutenticado = Depends(exigir_papeis("admin")),
+    responsavel: UsuarioAutenticado = Depends(exigir_papeis("admin")),
 ) -> None:
-    excluir_camera_service(db, camera_id)
+    excluir_camera_service(db, camera_id, responsavel=responsavel)

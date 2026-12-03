@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
-import { apiFetch, authHeaders, request } from "./api";
+import { authHeaders, request } from "./api";
+import { FiltrosOperacao, Foto, parametros, usePortarias } from "./Operacao";
 import { nomeLeitura } from "./nomesLeitura";
 
 const data = (valor) => valor ? new Date(valor).toLocaleString("pt-BR") : "—";
@@ -32,17 +33,19 @@ const mensagensSemDeteccao = {
 };
 
 export default function Leituras({ token }) {
-  const [filtros, setFiltros] = useState({ status: "", resultado: "", placa: "" });
+  const [filtros, setFiltros] = useState({ status: "", resultado: "", placa: "", inicio: "", fim: "", portaria_id: "", tipo: "" });
   const [offset, setOffset] = useState(0);
   const [lista, setLista] = useState({ itens: [], total: 0 });
+  const [portarias, erroPortaria] = usePortarias(token);
   const [fila, setFila] = useState(null);
   const [erro, setErro] = useState("");
   const versaoLista = useRef(0);
 
   async function carregar() {
     const versao = ++versaoLista.current;
-    const params = new URLSearchParams({ limit: 20, offset });
-    Object.entries(filtros).forEach(([campo, valor]) => { if (valor) params.set(campo, valor); });
+    const params = parametros(filtros);
+    params.set("limit", 20);
+    params.set("offset", offset);
     try {
       const [leituras, resumo] = await Promise.all([
         request(`/leituras?${params}`, { headers: authHeaders(token) }),
@@ -72,25 +75,18 @@ export default function Leituras({ token }) {
       Aguardando: {fila.pendentes} · Processando: {fila.processando} · Concluidas: {fila.concluidas} · Erros: {fila.erros} · Para revisao: {fila.revisao}
     </p>}
     <div className="form-grid">
-      <label>Status<select value={filtros.status} onChange={(e) => filtrar("status", e.target.value)}>
-        <option value="">Todos</option>
-        {["pendente", "processando", "concluida", "erro"].map((item) => <option key={item} value={item}>{nomeLeitura(item)}</option>)}
-      </select></label>
-      <label>Resultado<select value={filtros.resultado} onChange={(e) => filtrar("resultado", e.target.value)}>
-        <option value="">Todos</option>
-        {["aceita", "revisao", "sem_placa", "rejeitada"].map((item) => <option key={item} value={item}>{nomeLeitura(item)}</option>)}
-      </select></label>
-      <label>Placa<input value={filtros.placa} maxLength={10} onChange={(e) => filtrar("placa", e.target.value.toUpperCase())} /></label>
+      <FiltrosOperacao filtros={filtros} portarias={portarias} onChange={filtrar} />
       <button type="button" onClick={carregar}>Atualizar</button>
     </div>
-    {erro && <p className="error" role="alert">{erro}</p>}
+    {(erro || erroPortaria) && <p className="error" role="alert">{erro || erroPortaria}</p>}
     <div className="table-wrap"><table>
       <thead><tr><th>ID / arquivo</th><th>Captura</th><th>Status</th><th>Resultado</th><th>Tentativas</th><th>Acoes</th></tr></thead>
       <tbody>{lista.itens.map((item) => <tr key={item.id}>
-        <td>{item.id} · {item.nome_arquivo}</td><td>{data(item.capturado_em)}</td>
+        <td>{item.id} · {item.nome_arquivo}</td><td>{data(item.capturado_em)}</td><td>{item.placas || "—"}</td>
+        <td>{item.portaria || "—"}</td><td>{nomeLeitura(item.direcao)}</td>
         <td>{nomeLeitura(item.status)}</td><td>{nomeLeitura(item.resultado)}</td><td>{item.tentativas}</td>
         <td><a className="button-link" href={`#/leituras/${item.id}`}>Ver leitura</a></td>
-      </tr>)}{!lista.itens.length && <tr><td colSpan="6">Nenhuma leitura encontrada.</td></tr>}</tbody>
+      </tr>)}{!lista.itens.length && <tr><td colSpan="9">Nenhuma leitura encontrada.</td></tr>}</tbody>
     </table></div>
     <div className="pagination">
       <button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 20))}>Anterior</button>
@@ -100,7 +96,7 @@ export default function Leituras({ token }) {
   </section>;
 }
 
-export function LeituraDetalhe({ token, id }) {
+export function LeituraDetalhe({ token, id, podeRevisar }) {
   const [detalhe, setDetalhe] = useState(null);
   const [auditoria, setAuditoria] = useState([]);
   const [erro, setErro] = useState("");
@@ -156,6 +152,7 @@ export function LeituraDetalhe({ token, id }) {
           <dt>Resultado da leitura</dt>
           <dd>{nomeLeitura(detalhe.resultado)}</dd>
         </div>
+        <div><dt>Portaria</dt><dd>{detalhe.portaria || "Não informada"}</dd></div>
         <div>
           <dt>Direção da câmera</dt>
           <dd>{detalhe.direcao ? nomeLeitura(detalhe.direcao) : "Não informada"}</dd>
@@ -185,8 +182,8 @@ export function LeituraDetalhe({ token, id }) {
         </div>
       </dl>
       {detalhe.erro && <p className="error">{detalhe.erro}</p>}
-      {detalhe.imagem_disponivel ? <Foto key={detalhe.id} id={detalhe.id} token={token} /> : <p>Imagem removida pela retencao.</p>}
-      {detalhe.status === "erro" && detalhe.imagem_disponivel && <button onClick={reprocessar}>Reprocessar erro</button>}
+      {detalhe.imagem_disponivel ? <Foto key={detalhe.id} path={`/leituras/${detalhe.id}/imagem`} alt="Foto original do veículo" token={token} /> : <p>Imagem removida pela retencao.</p>}
+      {podeRevisar && detalhe.status === "erro" && detalhe.imagem_disponivel && <button onClick={reprocessar}>Reprocessar erro</button>}
       <div className="deteccoes-cabecalho">
         <h3>Detecções de placas</h3>
         <span>Total: {detalhe.detections.length}</span>
@@ -201,12 +198,12 @@ export function LeituraDetalhe({ token, id }) {
         <h4>{mensagemSemDeteccao?.titulo || "Nenhuma detecção disponível"}</h4>
         <p>{mensagemSemDeteccao?.descricao || "Os resultados desta imagem serão exibidos aqui."}</p>
       </div>}
-      {!detalhe.detections.length && detalhe.status === "concluida" && ["revisao", "sem_placa"].includes(detalhe.resultado) && <section className="deteccao-revisao">
+      {podeRevisar && !detalhe.detections.length && detalhe.status === "concluida" && ["revisao", "sem_placa"].includes(detalhe.resultado) && <section className="deteccao-revisao">
         <h5>Revisão da imagem original</h5>
         <p>Se houver uma placa na foto, informe a placa. Caso contrário, rejeite a leitura.</p>
         {!detalhe.imagem_disponivel && <p className="error">A imagem original não está mais disponível. Você pode rejeitar a leitura com uma justificativa.</p>}
         <Revisao leituraId={detalhe.id} imagemDisponivel={detalhe.imagem_disponivel}
-          direcao={detalhe.direcao} token={token} onSave={carregar} />
+          direcao={detalhe.direcao} portaria={detalhe.portaria_id} token={token} onSave={carregar} />
       </section>}
       {detalhe.detections.map((item) => <div className="edit-panel deteccao-card" key={item.id}>
         <header className="deteccao-cabecalho">
@@ -219,18 +216,19 @@ export function LeituraDetalhe({ token, id }) {
         <dl className="leitura-campos">
           <div><dt>Confiança da detecção</dt><dd>{confianca(item.confianca_deteccao)}</dd></div>
           <div><dt>Confiança da leitura do texto</dt><dd>{confianca(item.confianca_ocr)}</dd></div>
-          <div><dt>Evento vinculado</dt><dd>{item.evento_id ? `#${item.evento_id}` : "Nenhum evento criado"}</dd></div>
+          <div><dt>Evento vinculado</dt><dd>{item.evento_id ? <a href={`#/movimentacoes/eventos/${item.evento_id}`}>Evento #{item.evento_id}</a> : "Nenhum evento criado"}</dd></div>
           <div><dt>Texto original reconhecido</dt><dd>{item.texto_ocr || "Nenhum texto reconhecido"}</dd></div>
         </dl>
+        {item.recorte_disponivel && <Foto path={`/leituras/deteccoes/${item.id}/recorte`} alt="Recorte da placa" token={token} />}
         <details className="deteccao-tecnica">
           <summary>Coordenadas da placa na imagem</summary>
           <p>Início: ({item.bbox[0]}, {item.bbox[1]}) · Fim: ({item.bbox[2]}, {item.bbox[3]})</p>
         </details>
         {item.motivo && <p className="deteccao-motivo"><strong>Observação</strong>{item.motivo}</p>}
-        {item.resultado === "revisao" && <section className="deteccao-revisao">
+        {podeRevisar && item.resultado === "revisao" && <section className="deteccao-revisao">
           <h5>Revisão manual</h5>
           <p>Confira a imagem antes de aceitar ou rejeitar esta leitura.</p>
-          <Revisao item={item} direcao={detalhe.direcao} token={token} onSave={carregar} />
+          <Revisao item={item} direcao={detalhe.direcao} portaria={detalhe.portaria_id} token={token} onSave={carregar} />
         </section>}
       </div>)}
       {auditoria.length > 0 && <div><h4>Historico de revisoes</h4><ul>{auditoria.map((item) => <li key={item.id}>
@@ -240,32 +238,11 @@ export function LeituraDetalhe({ token, id }) {
   </section>;
 }
 
-function Foto({ id, token }) {
-  const [url, setUrl] = useState("");
-  const [erro, setErro] = useState("");
-  useEffect(() => {
-    const controller = new AbortController();
-    let objectUrl;
-    (async () => {
-      try {
-        const response = await apiFetch(`/leituras/${id}/imagem`, { headers: authHeaders(token), signal: controller.signal });
-        if (!response.ok) throw new Error("Nao foi possivel carregar a foto");
-        const blob = await response.blob();
-        if (controller.signal.aborted) return;
-        objectUrl = URL.createObjectURL(blob);
-        setUrl(objectUrl);
-      } catch (error) { if (!controller.signal.aborted) setErro(error.message); }
-    })();
-    return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [id, token]);
-  return erro ? <p className="error">{erro}</p> : url ? <img className="leitura-foto" src={url} alt={`Foto original da leitura ${id}`} /> : <p>Carregando foto...</p>;
-}
-
-function Revisao({ item, leituraId, imagemDisponivel = true, direcao, token, onSave }) {
+function Revisao({ item, leituraId, imagemDisponivel = true, direcao, portaria, token, onSave }) {
   const [form, setForm] = useState({ placa: item?.placa || "", motivo: "" });
   const [erro, setErro] = useState("");
   const [salvando, setSalvando] = useState(false);
-  const podeAceitar = imagemDisponivel && Boolean(direcao);
+  const podeAceitar = imagemDisponivel && Boolean(direcao && portaria);
   async function salvar(event) {
     event.preventDefault();
     const acao = event.nativeEvent.submitter?.value || "aceitar";
@@ -281,7 +258,7 @@ function Revisao({ item, leituraId, imagemDisponivel = true, direcao, token, onS
     finally { setSalvando(false); }
   }
   return <form onSubmit={salvar}>
-    {!direcao && <p>É preciso configurar a direção da câmera para aceitar esta leitura.</p>}
+    {(!direcao || !portaria) && <p>Configure a direção e a portaria da câmera para aceitar esta leitura.</p>}
     <div className="form-grid">
       <label>Placa corrigida<input value={form.placa} maxLength={10} onChange={(e) => setForm({ ...form, placa: e.target.value.toUpperCase() })} /></label>
       <label>Justificativa<input required minLength={3} maxLength={1000} value={form.motivo} onChange={(e) => setForm({ ...form, motivo: e.target.value })} /></label>

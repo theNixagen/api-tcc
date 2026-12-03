@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, Integer, String, text
+from sqlalchemy import DateTime, ForeignKey, Integer, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
@@ -15,3 +15,5 @@ class Evento(Base):
         DateTime(timezone=True), nullable=False, server_default=text("NOW()")
     )
     placa: Mapped[str] = mapped_column(String(10), nullable=False)
+    portaria_id: Mapped[int | None] = mapped_column(ForeignKey("portarias.id"))
+    leitura_id: Mapped[int | None] = mapped_column(ForeignKey("leituras.id"))

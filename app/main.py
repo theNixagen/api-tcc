@@ -4,8 +4,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import alpr, auth, eventos, cameras, relatorios, usuarios, leituras
-from app.core.config import CORS_ORIGINS
+from app.api.routes import alpr, auth, eventos, cameras, relatorios, usuarios, leituras, operacao, perfis, portarias
+from app.core.config import API_ROOT_PATH, CORS_ORIGINS
 from app.db.session import SessionLocal
 from app.services.fila_imagens import FilaImagens
 from app.services.usuario_service import criar_admin_inicial
@@ -22,7 +22,7 @@ async def lifespan(app: FastAPI):
         await asyncio.to_thread(app.state.fila_imagens.fechar)
 
 
-app = FastAPI(title="ALPR API", lifespan=lifespan)
+app = FastAPI(title="ALPR API", root_path=API_ROOT_PATH, lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -40,3 +40,7 @@ app.include_router(alpr.router)
 app.include_router(eventos.router)
 app.include_router(relatorios.router)
 app.include_router(leituras.router)
+
+app.include_router(portarias.router)
+app.include_router(perfis.router)
+app.include_router(operacao.router)

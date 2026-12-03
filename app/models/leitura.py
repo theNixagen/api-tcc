@@ -1,7 +1,7 @@
 from datetime import datetime
 
 from sqlalchemy import (
-    CheckConstraint, DateTime, Float, ForeignKey, Integer, JSON, LargeBinary, String, Text, func,
+    CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, JSON, LargeBinary, String, Text, func,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -10,16 +10,22 @@ from app.db.session import Base
 
 class Leitura(Base):
     __tablename__ = "leituras"
-    __table_args__ = (CheckConstraint("direcao IN ('entrada', 'saida')", name="leituras_direcao_check"),)
+    __table_args__ = (
+        CheckConstraint("direcao IN ('entrada', 'saida')", name="leituras_direcao_check"),
+        Index("uq_leituras_camera_captura", "camera_id", "captura_id", unique=True),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     camera_id: Mapped[int | None] = mapped_column(
         ForeignKey("cameras.id", ondelete="SET NULL")
     )
     direcao: Mapped[str | None] = mapped_column(String(10))
+    portaria_id: Mapped[int | None] = mapped_column(ForeignKey("portarias.id"))
+    captura_id: Mapped[str | None] = mapped_column(String(36))
     nome_arquivo: Mapped[str] = mapped_column(Text)
     content_type: Mapped[str | None] = mapped_column(Text)
     imagem: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    imagem_objeto: Mapped[str | None] = mapped_column(String(160))
     tamanho_bytes: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(
         String(20), default="pendente", server_default="pendente"
@@ -54,6 +60,7 @@ class MetadadosLeitura(Base):
     bbox: Mapped[list[int]] = mapped_column(JSON)
     modelo: Mapped[str] = mapped_column(Text)
     imgsz: Mapped[int] = mapped_column(Integer)
+    recorte_objeto: Mapped[str | None] = mapped_column(String(160))
     resultado: Mapped[str] = mapped_column(String(20), default="revisao", server_default="revisao")
     motivo: Mapped[str | None] = mapped_column(Text)
     criado_em: Mapped[datetime] = mapped_column(

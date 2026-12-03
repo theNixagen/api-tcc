@@ -13,15 +13,16 @@ def _database_url() -> str:
     if os.getenv("DATABASE_URL"):
         return os.environ["DATABASE_URL"]
 
-    user = os.getenv("POSTGRES_USER", "alpr")
+    user = quote_plus(os.getenv("POSTGRES_USER", "alpr"))
     password = quote_plus(os.getenv("POSTGRES_PASSWORD", "alpr"))
     host = os.getenv("POSTGRES_HOST", "localhost")
     port = os.getenv("POSTGRES_PORT", "5433")
-    db = os.getenv("POSTGRES_DB", "alpr")
+    db = quote_plus(os.getenv("POSTGRES_DB", "alpr"))
     return f"postgresql://{user}:{password}@{host}:{port}/{db}"
 
 
 DATABASE_URL = _database_url()
+API_ROOT_PATH = os.getenv("API_ROOT_PATH", "").rstrip("/")
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6377/0")
 CORS_ORIGINS = [
     origin.strip()
@@ -50,9 +51,14 @@ ALPR_MAX_ATTEMPTS = int(os.getenv("ALPR_MAX_ATTEMPTS", "3"))
 ALPR_MAX_PENDING = int(os.getenv("ALPR_MAX_PENDING", "1000"))
 ALPR_MAX_PENDING_BYTES = int(os.getenv("ALPR_MAX_PENDING_BYTES", str(256 * 1024 * 1024)))
 IMAGE_RETENTION_DAYS = int(os.getenv("IMAGE_RETENTION_DAYS", "30"))
+MINIO_ENDPOINT = os.getenv("MINIO_ENDPOINT", "")
+MINIO_BUCKET = os.getenv("MINIO_BUCKET", "evidencias")
+CAMERA_OFFLINE_SECONDS = int(os.getenv("CAMERA_OFFLINE_SECONDS", "90"))
 if not (0 <= DETECTION_MIN_CONFIDENCE <= 1 and 0 <= OCR_MIN_CONFIDENCE <= 1):
     raise ValueError("Confiancas devem estar entre 0 e 1")
 if min(ALPR_TIMEOUT_SECONDS, ALPR_MAX_ATTEMPTS, ALPR_MAX_PENDING, ALPR_MAX_PENDING_BYTES) < 1:
     raise ValueError("Limites da fila devem ser positivos")
+if CAMERA_OFFLINE_SECONDS < 1:
+    raise ValueError("CAMERA_OFFLINE_SECONDS deve ser positivo")
 if IMAGE_RETENTION_DAYS < 0:
     raise ValueError("IMAGE_RETENTION_DAYS deve ser zero ou positivo")

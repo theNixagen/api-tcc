@@ -2,22 +2,29 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { resolveRoute } from "../src/navigation.js";
 
-test("link direto identifica a pagina exclusiva e o ID da leitura", () => {
-  assert.deepEqual(resolveRoute("#/leituras/42"), { aba: "leituras", leituraId: "42" });
-  assert.deepEqual(resolveRoute("#/leituras/42/"), { aba: "leituras", leituraId: "42" });
+test("links de leitura abrem a listagem ou o detalhe", () => {
+  assert.deepEqual(resolveRoute("#/leituras"), { area: "leituras" });
+  assert.deepEqual(resolveRoute("#/leituras/42/"), { area: "leituras", id: "42" });
 });
 
-test("rota de volta abre a listagem e endereco inicial continua em acessos", () => {
-  assert.deepEqual(resolveRoute("#/leituras"), { aba: "leituras", leituraId: null });
-  assert.deepEqual(resolveRoute(""), { aba: "acessos", leituraId: null });
-  assert.deepEqual(resolveRoute("#/usuarios"), { aba: "usuarios", leituraId: null });
+test("acessos, eventos e relatórios antigos abrem Movimentações", () => {
+  assert.deepEqual(resolveRoute("#/acessos"), { area: "movimentacoes", aba: "acessos" });
+  assert.deepEqual(resolveRoute("#/eventos"), resolveRoute("#/movimentacoes/eventos"));
+  assert.deepEqual(resolveRoute("#/relatorios"), resolveRoute("#/movimentacoes/eventos"));
+  assert.deepEqual(resolveRoute("#/eventos/42"), resolveRoute("#/movimentacoes/eventos/42/"));
+  assert.deepEqual(resolveRoute("#/movimentacoes/eventos/42"), { area: "movimentacoes", aba: "eventos", id: "42" });
 });
 
-test("IDs invalidos nao abrem a pagina de detalhes", () => {
-  for (const hash of ["#/leituras/abc", "#/leituras/0", "#/leituras/42/outra"])
-    assert.equal(resolveRoute(hash).leituraId, null);
+test("links antigos de administração conservam a seção", () => {
+  for (const aba of ["cameras", "portarias", "usuarios", "perfis", "auditoria"]) {
+    assert.deepEqual(resolveRoute(`#/${aba}`), { area: "administracao", aba });
+    assert.deepEqual(resolveRoute(`#/${aba}`), resolveRoute(`#/administracao/${aba}`));
+  }
+  assert.deepEqual(resolveRoute("#/clientes"), resolveRoute("#/administracao/cameras"));
 });
 
-test("links antigos do cadastro de clientes abrem câmeras", () => {
-  assert.deepEqual(resolveRoute("#/clientes"), resolveRoute("#/cameras"));
+test("IDs inválidos não abrem detalhes", () => {
+  for (const hash of ["#/leituras/abc", "#/leituras/0", "#/leituras/42/outra", "#/movimentacoes/eventos/0"]) {
+    assert.deepEqual(resolveRoute(hash), {});
+  }
 });

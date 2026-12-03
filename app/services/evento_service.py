@@ -5,6 +5,7 @@ from sqlalchemy import DateTime, case, func, select, type_coerce
 from sqlalchemy.orm import Session
 
 from app.models.evento import Evento
+from app.services.auditoria_service import auditar
 from app.core.config import REPORT_TIMEZONE
 from app.schemas.evento import (
     AcessoDiarioParResponse,
@@ -34,11 +35,16 @@ def agrupar_eventos_por_veiculo(
     return list(veiculos.values())
 
 
-def registrar_evento(db: Session, placa: str, tipo_evento: str, capturado_em: datetime) -> Evento:
-    evento = Evento(placa=placa, tipo_evento=tipo_evento, data_hora=capturado_em)
+def registrar_evento(db: Session, placa: str, tipo_evento: str, capturado_em: datetime, *, leitura=None, usuario=None) -> Evento:
+    evento = Evento(
+        placa=placa, tipo_evento=tipo_evento, data_hora=capturado_em,
+        leitura_id=leitura.id if leitura else None, portaria_id=leitura.portaria_id if leitura else None,
+    )
     db.add(evento)
     db.flush()
 
+    if leitura is not None:
+        auditar(db, "eventos", evento.id, "criar", usuario, {"placa": placa, "tipo": tipo_evento, "leitura_id": leitura.id, "portaria_id": leitura.portaria_id})
     return evento
 
 

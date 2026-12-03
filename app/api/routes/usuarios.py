@@ -23,14 +23,16 @@ router = APIRouter(prefix="/usuarios", tags=["usuarios"])
 def criar_usuario(
     dados: UsuarioCreateRequest,
     db: Session = Depends(get_db),
-    _: UsuarioAutenticado = Depends(exigir_papeis("admin")),
+    responsavel: UsuarioAutenticado = Depends(exigir_papeis("admin")),
 ) -> UsuarioResponse:
-    usuario = criar_usuario_service(db, dados.username, dados.senha, dados.papel)
+    usuario = criar_usuario_service(db, dados.username, dados.senha, dados.papel, permissoes=dados.permissoes, perfil_id=dados.perfil_id, responsavel=responsavel)
     return UsuarioResponse(
         id=usuario.id,
         username=usuario.username,
         papel=usuario.papel,
         ativo=usuario.ativo,
+        perfil_id=usuario.perfil_id,
+        permissoes=usuario.permissoes,
     )
 
 
@@ -45,6 +47,8 @@ def listar_usuarios(
             username=usuario.username,
             papel=usuario.papel,
             ativo=usuario.ativo,
+            perfil_id=usuario.perfil_id,
+            permissoes=usuario.permissoes,
         )
         for usuario in listar_usuarios_service(db)
     ]
@@ -65,13 +69,17 @@ def editar_usuario(
             "Nao e possivel remover o proprio acesso de administrador",
         )
     usuario = editar_usuario_service(
-        db, usuario_id, dados.username, dados.papel, dados.ativo, dados.senha
+        db, usuario_id, dados.username, dados.papel, dados.ativo, dados.senha,
+        permissoes=dados.permissoes, atualizar_permissoes="permissoes" in dados.model_fields_set,
+        perfil_id=dados.perfil_id, atualizar_perfil="perfil_id" in dados.model_fields_set, responsavel=usuario_atual,
     )
     return UsuarioResponse(
         id=usuario.id,
         username=usuario.username,
         papel=usuario.papel,
         ativo=usuario.ativo,
+        perfil_id=usuario.perfil_id,
+        permissoes=usuario.permissoes,
     )
 
 
@@ -86,4 +94,4 @@ def excluir_usuario(
             status.HTTP_409_CONFLICT,
             "Nao e possivel excluir o proprio usuario",
         )
-    excluir_usuario_service(db, usuario_id)
+    excluir_usuario_service(db, usuario_id, responsavel=usuario_atual)

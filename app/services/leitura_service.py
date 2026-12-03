@@ -5,13 +5,18 @@ from sqlalchemy.orm import Session
 from app.core.config import ALPR_MAX_ATTEMPTS, ALPR_MAX_PENDING, ALPR_MAX_PENDING_BYTES
 from app.models.camera import Camera
 from app.models.leitura import Leitura, MetadadosLeitura, RevisaoLeitura
+from app.services.auditoria_service import auditar
+from app.services.evidencias import tem_imagem
 from app.services.evento_service import registrar_evento
 from app.services.validacao_leitura import avaliar_leitura, placa_valida
 
 
-def verificar_cota(db: Session, tamanho: int) -> None:
+def bloquear_admissao(db: Session) -> None:
     # Serializa admissao e reenvios sem bloquear o lock usado pela inferencia.
     db.execute(select(func.pg_advisory_xact_lock(715641)))
+
+
+def verificar_cota(db: Session, tamanho: int) -> None:
     quantidade, total_bytes = db.execute(
         select(func.count(Leitura.id), func.coalesce(func.sum(Leitura.tamanho_bytes), 0))
         .where(Leitura.status.in_(["pendente", "processando"]))
@@ -26,8 +31,15 @@ def direcao_da_leitura(db: Session, leitura: Leitura) -> str | None:
     return db.scalar(select(Camera.direcao).where(Camera.id == leitura.camera_id))
 
 
+def portaria_da_leitura(db: Session, leitura: Leitura) -> int | None:
+    if leitura.portaria_id is not None or leitura.camera_id is None:
+        return leitura.portaria_id
+    return db.scalar(select(Camera.portaria_id).where(Camera.id == leitura.camera_id))
+
+
 def salvar_deteccoes(db: Session, leitura: Leitura, detections: list[dict]) -> None:
     leitura.direcao = direcao_da_leitura(db, leitura)
+    leitura.portaria_id = portaria_da_leitura(db, leitura)
     resultados = []
     for dados in detections:
         resultado, motivo = avaliar_leitura(
@@ -37,8 +49,10 @@ def salvar_deteccoes(db: Session, leitura: Leitura, detections: list[dict]) -> N
         if resultado == "aceita":
             if leitura.direcao is None:
                 resultado, motivo = "revisao", "A câmera estava sem direção durante o processamento."
+            elif leitura.portaria_id is None:
+                resultado, motivo = "revisao", "Configure a portaria da câmera para gerar um evento."
             else:
-                evento = registrar_evento(db, dados["placa"], leitura.direcao, leitura.capturado_em)
+                evento = registrar_evento(db, dados["placa"], leitura.direcao, leitura.capturado_em, leitura=leitura)
         db.add(MetadadosLeitura(
             leitura_id=leitura.id, evento_id=evento.id if evento else None,
             resultado=resultado, motivo=motivo, **dados,
@@ -66,7 +80,7 @@ def revisar_sem_deteccao(db: Session, leitura_id: int, dados, usuario) -> None:
     tem_deteccao = db.scalar(select(MetadadosLeitura.id).where(MetadadosLeitura.leitura_id == leitura.id).limit(1))
     if leitura.status != "concluida" or leitura.resultado not in ("revisao", "sem_placa") or tem_deteccao is not None:
         raise HTTPException(409, "Leitura nao esta pendente de revisao sem deteccao")
-    if dados.acao == "aceitar" and leitura.imagem is None:
+    if dados.acao == "aceitar" and not tem_imagem(leitura):
         raise HTTPException(409, "Imagem original indisponivel para conferir a placa")
     registrar_revisao(db, leitura, dados, usuario)
 
@@ -81,7 +95,10 @@ def registrar_revisao(db: Session, leitura: Leitura, dados, usuario, metadado=No
         if direcao is None:
             raise HTTPException(409, "A leitura precisa de uma câmera com direção configurada para gerar um evento")
         leitura.direcao = direcao
-        evento = registrar_evento(db, placa, direcao, leitura.capturado_em)
+        leitura.portaria_id = portaria_da_leitura(db, leitura)
+        if leitura.portaria_id is None:
+            raise HTTPException(409, "A leitura precisa de uma câmera vinculada a uma portaria")
+        evento = registrar_evento(db, placa, direcao, leitura.capturado_em, leitura=leitura, usuario=usuario)
     db.add(RevisaoLeitura(
         leitura_id=leitura.id, metadado_id=metadado.id if metadado else None,
         usuario_id=usuario.id, username=usuario.username,
@@ -89,6 +106,11 @@ def registrar_revisao(db: Session, leitura: Leitura, dados, usuario, metadado=No
         placa_corrigida=placa if evento else None, motivo=dados.motivo,
         evento_id=evento.id if evento else None,
     ))
+    auditar(db, "leituras", leitura.id, dados.acao, usuario, {
+        "antes": {"placa": metadado.placa if metadado else None},
+        "depois": {"placa": placa if evento else None, "evento_id": evento.id if evento else None},
+        "motivo": dados.motivo,
+    })
     if metadado:
         metadado.resultado = "aceita" if evento else "rejeitada"
         metadado.motivo = dados.motivo
@@ -104,11 +126,12 @@ def registrar_revisao(db: Session, leitura: Leitura, dados, usuario, metadado=No
 
 def reprocessar(db: Session, leitura_id: int) -> Leitura:
     # A cota e adquirida antes do lock da leitura, como na admissao normal.
+    bloquear_admissao(db)
     verificar_cota(db, 0)
     leitura = db.scalar(select(Leitura).where(Leitura.id == leitura_id).with_for_update())
     if leitura is None:
         raise HTTPException(404, "Leitura nao encontrada")
-    if leitura.status != "erro" or leitura.imagem is None:
+    if leitura.status != "erro" or not tem_imagem(leitura):
         raise HTTPException(409, "Somente erros com imagem disponivel podem ser reprocessados")
     # Revalida os bytes da imagem que voltara para a fila.
     quantidade_bytes = db.scalar(select(func.coalesce(func.sum(Leitura.tamanho_bytes), 0)).where(Leitura.status.in_(["pendente", "processando"])))

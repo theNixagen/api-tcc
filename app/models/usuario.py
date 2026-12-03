@@ -1,9 +1,10 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Integer, String, text
+from sqlalchemy import Boolean, ForeignKey, DateTime, Integer, JSON, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
+from app.models.perfil import Perfil
 
 
 class Usuario(Base):
@@ -13,6 +14,8 @@ class Usuario(Base):
     username: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
     senha_hash: Mapped[str] = mapped_column(String(200), nullable=False)
     papel: Mapped[str] = mapped_column(String(20), nullable=False)
+    perfil_id: Mapped[int | None] = mapped_column(ForeignKey(Perfil.id))
+    permissoes: Mapped[list[str] | None] = mapped_column(JSON)
     ativo: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("TRUE")
     )

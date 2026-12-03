@@ -1,42 +1,28 @@
-from typing import Literal
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import exigir_papeis
+from app.api.deps import exigir_permissao
 from app.api.routes.alpr import resposta_leitura, resumo_fila
 from app.db.session import get_db
 from app.models.leitura import Leitura, MetadadosLeitura, RevisaoLeitura
 from app.schemas.leitura import LeituraResponse, RevisaoRequest
+from app.services.consultas import FiltrosLeituras, consulta_leituras, paginar
+from app.services.evidencias import imagem_da_leitura, ler
 from app.services.auth_service import UsuarioAutenticado
 from app.services.leitura_service import reprocessar, revisar_metadado, revisar_sem_deteccao
 
-router = APIRouter(prefix="/leituras", tags=["leituras"], dependencies=[Depends(exigir_papeis("admin", "operador"))])
+router = APIRouter(prefix="/leituras", tags=["leituras"], dependencies=[Depends(exigir_permissao("consultar"))])
 
 
 @router.get("")
 def listar(
-    status: Literal["pendente", "processando", "concluida", "erro"] | None = None,
-    resultado: Literal["aceita", "revisao", "sem_placa", "rejeitada"] | None = None,
-    placa: str | None = Query(default=None, max_length=10),
-    limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0),
+    filtros: Annotated[FiltrosLeituras, Query()],
     db: Session = Depends(get_db),
 ):
-    filtros = []
-    if status:
-        filtros.append(Leitura.status == status)
-    if resultado:
-        filtros.append(Leitura.resultado == resultado)
-    if placa:
-        filtros.append(Leitura.id.in_(select(MetadadosLeitura.leitura_id).where(MetadadosLeitura.placa == placa.upper())))
-    total = db.scalar(select(func.count(Leitura.id)).where(*filtros))
-    leituras = db.execute(select(
-        Leitura.id, Leitura.nome_arquivo, Leitura.status, Leitura.resultado,
-        Leitura.capturado_em, Leitura.criado_em, Leitura.iniciado_em,
-        Leitura.tentativas, Leitura.erro,
-    ).where(*filtros).order_by(Leitura.id.desc()).limit(limit).offset(offset)).mappings().all()
-    return {"itens": [dict(item) for item in leituras], "total": total, "limit": limit, "offset": offset}
+    return paginar(db, consulta_leituras(filtros), filtros.limit, filtros.offset)
 
 
 @router.get("/fila")
@@ -54,7 +40,8 @@ def detalhe(leitura_id: int, db: Session = Depends(get_db)):
 
 @router.get("/{leitura_id}/imagem")
 def imagem(leitura_id: int, db: Session = Depends(get_db)):
-    content = db.scalar(select(Leitura.imagem).where(Leitura.id == leitura_id))
+    leitura = db.get(Leitura, leitura_id)
+    content = imagem_da_leitura(leitura) if leitura else None
     if content is None:
         raise HTTPException(404, "Imagem nao disponivel ou removida pela retencao")
     # Nao reproduz Content-Type enviado pelo camera (poderia servir HTML ativo).
@@ -71,7 +58,16 @@ def imagem(leitura_id: int, db: Session = Depends(get_db)):
     })
 
 
-@router.post("/{leitura_id}/reprocessar", status_code=202)
+@router.get("/deteccoes/{metadado_id}/recorte")
+def recorte(metadado_id: int, db: Session = Depends(get_db)):
+    chave = db.scalar(select(MetadadosLeitura.recorte_objeto).where(MetadadosLeitura.id == metadado_id))
+    content = ler(chave) if chave else None
+    if content is None:
+        raise HTTPException(404, "Recorte indisponível")
+    return Response(content, media_type="image/jpeg", headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+
+@router.post("/{leitura_id}/reprocessar", status_code=202, dependencies=[Depends(exigir_permissao("revisar"))])
 def reenviar(leitura_id: int, db: Session = Depends(get_db)):
     leitura = reprocessar(db, leitura_id)
     return {"id": leitura.id, "status": leitura.status}
@@ -80,7 +76,7 @@ def reenviar(leitura_id: int, db: Session = Depends(get_db)):
 @router.post("/deteccoes/{metadado_id}/revisar")
 def revisar(
     metadado_id: int, dados: RevisaoRequest, db: Session = Depends(get_db),
-    usuario: UsuarioAutenticado = Depends(exigir_papeis("admin", "operador")),
+    usuario: UsuarioAutenticado = Depends(exigir_permissao("revisar")),
 ):
     revisar_metadado(db, metadado_id, dados, usuario)
     return {"detail": "Revisao registrada"}
@@ -89,7 +85,7 @@ def revisar(
 @router.post("/{leitura_id}/revisar")
 def revisar_imagem(
     leitura_id: int, dados: RevisaoRequest, db: Session = Depends(get_db),
-    usuario: UsuarioAutenticado = Depends(exigir_papeis("admin", "operador")),
+    usuario: UsuarioAutenticado = Depends(exigir_permissao("revisar")),
 ):
     revisar_sem_deteccao(db, leitura_id, dados, usuario)
     return {"detail": "Revisao registrada"}

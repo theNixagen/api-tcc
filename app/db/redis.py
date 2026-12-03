@@ -11,4 +11,4 @@ except ModuleNotFoundError:
 def get_redis() -> Any:
     if Redis is None:
         raise RuntimeError("Instale a dependencia redis para usar autenticacao")
-    return Redis.from_url(REDIS_URL, decode_responses=True)
+    return Redis.from_url(REDIS_URL, decode_responses=True, socket_connect_timeout=2, socket_timeout=3)

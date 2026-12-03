@@ -8,7 +8,8 @@ from sqlalchemy import func, or_, select, update
 
 from app.core.config import ALPR_TIMEOUT_SECONDS, BASE_DIR, IMAGE_RETENTION_DAYS
 from app.db.session import SessionLocal, engine
-from app.models.leitura import Leitura
+from app.models.leitura import Leitura, MetadadosLeitura
+from app.services.evidencias import guardar, ler, remover
 from app.services.leitura_service import salvar_deteccoes
 
 logger = logging.getLogger("uvicorn.error.fila")
@@ -103,17 +104,33 @@ def limpar_imagens(db):
         return
     limite = datetime.now(timezone.utc) - timedelta(days=IMAGE_RETENTION_DAYS)
     # Preserva historico e imagens que ainda precisam de processamento ou revisao.
-    db.execute(update(Leitura).where(
+    expiradas = (
         Leitura.status.in_(["concluida", "erro"]),
         or_(Leitura.resultado.is_(None), Leitura.resultado != "revisao"),
-        Leitura.finalizado_em < limite, Leitura.imagem.is_not(None),
-    ).values(imagem=None))
+        Leitura.finalizado_em < limite,
+    )
+    db.execute(update(Leitura).where(*expiradas, Leitura.imagem.is_not(None)).values(imagem=None))
+    originais = db.scalars(select(Leitura).where(*expiradas, Leitura.imagem_objeto.is_not(None)).limit(500)).all()
+    recortes = db.scalars(select(MetadadosLeitura).join(Leitura).where(
+        *expiradas, MetadadosLeitura.recorte_objeto.is_not(None),
+    ).limit(500)).all()
+    for registro, campo in [(l, "imagem_objeto") for l in originais] + [(m, "recorte_objeto") for m in recortes]:
+        try:
+            remover(getattr(registro, campo))
+            setattr(registro, campo, None)
+        except Exception:
+            logger.exception("Falha de retenção para a evidência %s", registro.id)
+            break
     db.commit()
     pasta = BASE_DIR / "logs" / "recortes"
     for arquivo in pasta.glob("leitura_*_placa_*.jpg"):
         try:
             if arquivo.is_file() and arquivo.stat().st_mtime < limite.timestamp():
-                arquivo.unlink()
+                tem_referencia = db.scalar(select(MetadadosLeitura.id).where(
+                    MetadadosLeitura.recorte_objeto == f"local/{arquivo.name}",
+                ).limit(1))
+                if tem_referencia is None:
+                    arquivo.unlink()
         except OSError:
             logger.exception("Nao foi possivel remover recorte expirado %s", arquivo)
 
@@ -171,13 +188,19 @@ class FilaImagens:
             leitura.erro = None
             db.commit()
             leitura_id, tentativa = leitura.id, leitura.tentativas
-            nome, content = leitura.nome_arquivo, leitura.imagem
+            nome, content, objeto = leitura.nome_arquivo, leitura.imagem, leitura.imagem_objeto
 
         inicio = monotonic()
         try:
+            if objeto:
+                content = ler(objeto)
             if content is None:
                 raise ValueError("Imagem nao disponivel")
             detections = self.processador.processar(leitura_id, nome, content, self.parar)
+            for index, dados in enumerate(detections, start=1):
+                jpeg = dados.pop("recorte_bytes", None)
+                if jpeg is not None:
+                    dados["recorte_objeto"] = guardar(f"leituras/{leitura_id}/placa_{index}.jpg", jpeg)
             with SessionLocal() as db:
                 leitura = db.scalar(select(Leitura).where(
                     Leitura.id == leitura_id, Leitura.status == "processando", Leitura.tentativas == tentativa,

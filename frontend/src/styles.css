@@ -132,7 +132,7 @@ label {
   gap: 8px;
 }
 
-.sidebar nav button,
+.sidebar nav a,
 .account button {
   width: 100%;
   background: transparent;
@@ -140,8 +140,15 @@ label {
   text-align: left;
 }
 
-.sidebar nav button.active,
-.sidebar nav button:hover,
+.sidebar nav a {
+  padding: 10px 12px;
+  border-radius: 6px;
+  text-decoration: none;
+  font-weight: 700;
+}
+
+.sidebar nav a[aria-current],
+.sidebar nav a:hover,
 .account button:hover {
   background: #26343d;
 }
@@ -156,6 +163,7 @@ label {
 }
 
 .content {
+  min-width: 0;
   padding: 28px;
 }
 
@@ -166,6 +174,32 @@ label {
 .page-header p {
   margin: 6px 0 0;
   color: #61717b;
+}
+
+.section-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+  border-bottom: 1px solid #d7dde1;
+}
+
+.section-nav a {
+  padding: 9px 12px;
+  border-bottom: 2px solid transparent;
+  color: #4a5963;
+  text-decoration: none;
+}
+
+.section-nav a:hover,
+.section-nav a[aria-current] {
+  color: #1f6f68;
+  background: #e6efee;
+}
+
+.section-nav a[aria-current] {
+  border-bottom-color: #1f6f68;
+  font-weight: 700;
 }
 
 .form-grid,
@@ -451,6 +485,21 @@ tr:last-child td {
 
   .sidebar {
     grid-template-rows: auto auto auto;
+    gap: 14px;
+    padding: 16px;
+  }
+
+  .sidebar nav {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .sidebar nav a {
+    width: auto;
+  }
+
+  .content {
+    padding: 18px;
   }
 
   .form-grid,
@@ -461,4 +510,31 @@ tr:last-child td {
   .form-grid .wide {
     grid-column: auto;
   }
+}
+
+fieldset {
+  min-width: 0;
+  margin: 0;
+  border: 1px solid #d1dbe0;
+  border-radius: 6px;
+  padding: 6px 12px 10px;
+}
+
+fieldset .checkbox {
+  margin-top: 5px;
+}
+
+.sidebar nav {
+  overflow-y: auto;
+}
+
+td details {
+  min-width: 10rem;
+}
+
+.evidencias-evento {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 20px;
 }

@@ -5,6 +5,7 @@ import { authHeaders, request, savedTokens, saveTokens } from "./api";
 import Leituras, { LeituraDetalhe } from "./Leituras";
 import { nomeLeitura } from "./nomesLeitura";
 import { resolveRoute } from "./navigation";
+import { Auditoria, Cadastros, EscolherPortaria, EventoDetalhe, PainelOperacao, Permissoes, Registros, usePortarias } from "./Operacao";
 
 function decodeJwt(token) {
   try {
@@ -53,7 +54,7 @@ function App() {
 }
 
 function Login({ onLogin }) {
-  const [form, setForm] = useState({ username: "admin", senha: "admin123" });
+  const [form, setForm] = useState({ username: "", senha: "" });
   const [erro, setErro] = useState("");
   const [carregando, setCarregando] = useState(false);
 
@@ -117,11 +118,39 @@ function Dashboard({ tokens, usuario, onLogout }) {
     window.addEventListener("hashchange", atualizar);
     return () => window.removeEventListener("hashchange", atualizar);
   }, []);
-  const { aba, leituraId } = resolveRoute(hash);
-  function setAba(proxima) {
-    window.location.hash = `/${proxima}`;
-  }
-  const isAdmin = usuario.papel === "admin";
+  const token = tokens.access_token;
+  const [perfil, setPerfil] = useState(null);
+  const [erroPerfil, setErroPerfil] = useState("");
+  useEffect(() => {
+    let atual = true;
+    request("/auth/me", { headers: authHeaders(token) })
+      .then((valor) => { if (atual) { setPerfil(valor); setErroPerfil(""); } })
+      .catch((error) => { if (atual) setErroPerfil(error.message); });
+    return () => { atual = false; };
+  }, [token]);
+  const { area: rota, aba, id } = resolveRoute(hash);
+  const isAdmin = perfil?.papel === "admin";
+  const consultar = perfil?.permissoes.includes("consultar");
+  const revisar = perfil?.permissoes.includes("revisar");
+  const relatorios = perfil?.permissoes.includes("relatorios");
+  const paginas = [
+    ...(consultar ? [["painel", "Painel"]] : []),
+    ...(consultar || relatorios ? [["movimentacoes", "Movimentações"]] : []),
+    ...(consultar ? [["leituras", "Leituras"]] : []),
+    ...(isAdmin ? [["administracao", "Administração"]] : []),
+  ];
+  const area = hash && hash !== "#" ? rota : paginas[0]?.[0];
+  const abas = {
+    movimentacoes: [["eventos", "Registros"], ...(consultar ? [["acessos", "Acessos"]] : [])],
+    administracao: [
+      ["cameras", "Câmeras"], ["portarias", "Portarias"], ["usuarios", "Usuários"],
+      ["perfis", "Perfis"], ["auditoria", "Auditoria"],
+    ],
+  }[area];
+  const secao = aba ?? abas?.[0][0];
+  const titulo = paginas.find(([chave]) => chave === area)?.[1];
+  const disponivel = titulo && (!abas || abas.some(([chave]) => chave === secao))
+    && (area !== "movimentacoes" || !id || consultar);
 
   return (
     <main className="shell">
@@ -130,34 +159,9 @@ function Dashboard({ tokens, usuario, onLogout }) {
           <p className="eyebrow">ALPR</p>
           <h1>Gestao</h1>
         </div>
-        <nav>
-          <button
-            className={aba === "leituras" ? "active" : ""}
-            onClick={() => setAba("leituras")}
-          >Leituras</button>
-          <button
-            className={aba === "acessos" ? "active" : ""}
-            onClick={() => setAba("acessos")}
-          >
-            Acessos
-          </button>
-          {isAdmin && (
-            <>
-              <button
-                className={aba === "usuarios" ? "active" : ""}
-                onClick={() => setAba("usuarios")}
-              >
-                Usuarios
-              </button>
-              <button
-                className={aba === "cameras" ? "active" : ""}
-                onClick={() => setAba("cameras")}
-              >
-                Câmeras
-              </button>
-            </>
-          )}
-        </nav>
+        <nav aria-label="Menu principal">{paginas.map(([chave, nome]) => (
+          <a key={chave} href={`#/${chave}`} aria-current={area === chave ? "location" : undefined}>{nome}</a>
+        ))}</nav>
         <div className="account">
           <strong>{usuario.username}</strong>
           <span>{usuario.papel}</span>
@@ -166,13 +170,34 @@ function Dashboard({ tokens, usuario, onLogout }) {
       </aside>
 
       <section className="content">
-        {aba === "leituras" && (leituraId
-          ? <LeituraDetalhe key={leituraId} token={tokens.access_token} id={leituraId} />
-          : <Leituras token={tokens.access_token} />)}
-        {aba === "acessos" && <Acessos token={tokens.access_token} />}
-        {aba === "usuarios" && isAdmin && <Usuarios token={tokens.access_token} />}
-        {aba === "cameras" && isAdmin && <Cameras token={tokens.access_token} />}
-        {!["leituras", "acessos", "usuarios", "cameras"].includes(aba) && <p>Pagina nao encontrada.</p>}
+        {erroPerfil && <p className="error" role="alert">{erroPerfil}</p>}
+        {!perfil && !erroPerfil && <p role="status">Carregando permissões...</p>}
+        {disponivel && <>
+          {abas && <header className="page-header">
+            <h2>{titulo}</h2>
+            {abas.length > 1 && <nav className="section-nav" aria-label={titulo}>
+              {abas.map(([chave, nome]) => (
+                <a key={chave} href={`#/${area}/${chave}`} aria-current={secao === chave ? "location" : undefined}>{nome}</a>
+              ))}
+            </nav>}
+          </header>}
+          {area === "painel" && <PainelOperacao token={token} />}
+          {area === "leituras" && (id
+            ? <LeituraDetalhe key={id} token={token} id={id} podeRevisar={revisar} />
+            : <Leituras token={token} />)}
+          {area === "movimentacoes" && (secao === "acessos"
+            ? <Acessos token={token} />
+            : id
+              ? <EventoDetalhe key={id} token={token} id={id} podeRevisar={revisar} />
+              : <Registros token={token} podeConsultar={consultar} podeExportar={relatorios} />)}
+          {area === "administracao" && <>
+            {secao === "usuarios" && <Usuarios token={token} />}
+            {secao === "cameras" && <Cameras token={token} />}
+            {["portarias", "perfis"].includes(secao) && <Cadastros key={secao} token={token} tipo={secao} />}
+            {secao === "auditoria" && <Auditoria token={token} />}
+          </>}
+        </>}
+        {perfil && !disponivel && <p>Página indisponível para este perfil.</p>}
       </section>
     </main>
   );
@@ -184,15 +209,20 @@ function Usuarios({ token }) {
     senha: "",
     papel: "operador",
   });
+  const [perfis, setPerfis] = useState([]);
   const [usuarios, setUsuarios] = useState([]);
   const [editando, setEditando] = useState(null);
   const [mensagem, setMensagem] = useState("");
 
   async function carregar() {
     try {
-      setUsuarios(
-        await request("/usuarios", { headers: authHeaders(token) }),
-      );
+      const headers = authHeaders(token);
+      const [lista, perfisDisponiveis] = await Promise.all([
+        request("/usuarios", { headers }),
+        request("/perfis", { headers }),
+      ]);
+      setUsuarios(lista);
+      setPerfis(perfisDisponiveis);
     } catch (error) {
       setMensagem(error.message);
     }
@@ -287,7 +317,8 @@ function Usuarios({ token }) {
             <option value="admin">admin</option>
           </select>
         </label>
-        <button>Criar usuario</button>
+        {form.papel === "operador" && <PerfilOperador perfis={perfis} dados={form} onChange={setForm} />}
+        <button>Criar usuário</button>
       </form>
       {mensagem && <p className="notice">{mensagem}</p>}
       <div className="table-wrap">
@@ -295,7 +326,7 @@ function Usuarios({ token }) {
           <thead>
             <tr>
               <th>Usuario</th>
-              <th>Papel</th>
+              <th>Perfil</th>
               <th>Status</th>
               <th>Acoes</th>
             </tr>
@@ -305,7 +336,7 @@ function Usuarios({ token }) {
               usuarios.map((usuario) => (
                 <tr key={usuario.id}>
                   <td>{usuario.username}</td>
-                  <td>{usuario.papel}</td>
+                  <td>{usuario.papel === "admin" ? "Administrador" : perfis.find((p) => p.id === usuario.perfil_id)?.nome || "Operador"}</td>
                   <td>{usuario.ativo ? "Ativo" : "Inativo"}</td>
                   <td className="actions">
                     <button
@@ -378,6 +409,7 @@ function Usuarios({ token }) {
             />
             Ativo
           </label>
+          {editando.papel === "operador" && <PerfilOperador perfis={perfis} dados={editando} onChange={setEditando} />}
           <button>Salvar</button>
           <button
             type="button"
@@ -390,6 +422,18 @@ function Usuarios({ token }) {
       )}
     </section>
   );
+}
+
+function PerfilOperador({ perfis, dados, onChange }) {
+  return <>
+    <label>Perfil de acesso
+      <select value={dados.perfil_id ?? ""} onChange={(e) => onChange({ ...dados, perfil_id: Number(e.target.value) || null })}>
+        <option value="">Permissões individuais</option>
+        {perfis.map((perfil) => <option value={perfil.id} key={perfil.id}>{perfil.nome}</option>)}
+      </select>
+    </label>
+    {!dados.perfil_id && <Permissoes valor={dados.permissoes} onChange={(permissoes) => onChange({ ...dados, permissoes })} />}
+  </>;
 }
 
 function DirecaoCamera({ valor, onChange, obrigatoria = false }) {
@@ -406,7 +450,8 @@ function DirecaoCamera({ valor, onChange, obrigatoria = false }) {
 }
 
 function Cameras({ token }) {
-  const [form, setForm] = useState({ nome: "", chave_hash: "", direcao: "" });
+  const [form, setForm] = useState({ nome: "", chave_hash: "", direcao: "", portaria_id: "" });
+  const [portarias, erroPortaria] = usePortarias(token);
   const [cameras, setCameras] = useState([]);
   const [editando, setEditando] = useState(null);
   const [secret, setSecret] = useState("");
@@ -454,8 +499,7 @@ function Cameras({ token }) {
         body: JSON.stringify(form),
       });
       setMensagem(`Câmera ${camera.nome} cadastrada.`);
-      setForm({ nome: "", chave_hash: "", direcao: "" });
-      setSecret("");
+      setForm({ nome: "", chave_hash: "", direcao: "", portaria_id: "" });
       await carregar();
     } catch (error) {
       setMensagem(error.message);
@@ -508,6 +552,8 @@ function Cameras({ token }) {
           />
         </label>
         <DirecaoCamera valor={form.direcao} onChange={(direcao) => setForm({ ...form, direcao })} obrigatoria />
+        <EscolherPortaria portarias={portarias} valor={form.portaria_id}
+          onChange={(portaria_id) => setForm({ ...form, portaria_id })} obrigatoria />
         <label className="wide">
           Hash da chave da câmera
           <input
@@ -528,6 +574,7 @@ function Cameras({ token }) {
           Chave da câmera: <code>{secret}</code>
         </p>
       )}
+      {erroPortaria && <p className="error">{erroPortaria}</p>}
       {mensagem && <p className="notice">{mensagem}</p>}
       <div className="table-wrap">
         <table>
@@ -535,6 +582,7 @@ function Cameras({ token }) {
             <tr>
               <th>Câmera</th>
               <th>Direção</th>
+              <th>Portaria</th>
               <th>Status</th>
               <th>Ações</th>
             </tr>
@@ -545,6 +593,7 @@ function Cameras({ token }) {
                 <tr key={camera.id}>
                   <td>{camera.nome}</td>
                   <td>{camera.direcao ? nomeLeitura(camera.direcao) : "Não configurada"}</td>
+                  <td>{portarias.find((p) => p.id === camera.portaria_id)?.nome || "Não configurada"}</td>
                   <td>{camera.ativo ? "Ativa" : "Inativa"}</td>
                   <td className="actions">
                     <button
@@ -566,7 +615,7 @@ function Cameras({ token }) {
               ))
             ) : (
               <tr>
-                <td colSpan="4">Nenhuma câmera cadastrada.</td>
+                <td colSpan="5">Nenhuma câmera cadastrada.</td>
               </tr>
             )}
           </tbody>
@@ -585,6 +634,8 @@ function Cameras({ token }) {
             />
           </label>
           <DirecaoCamera valor={editando.direcao} onChange={(direcao) => setEditando({ ...editando, direcao })} />
+          <EscolherPortaria portarias={portarias} valor={editando.portaria_id}
+            onChange={(portaria_id) => setEditando({ ...editando, portaria_id })} obrigatoria />
           <label className="checkbox">
             <input
               type="checkbox"
@@ -653,7 +704,6 @@ function Acessos({ token }) {
 
   return (
     <section>
-      <Header title="Acessos" subtitle="Consulta baseada no historico de eventos." />
       <form className="filters" onSubmit={carregar}>
         <label>
           Placa

@@ -32,6 +32,7 @@ class UsuarioAutenticado:
     id: int
     username: str
     papel: str
+    permissoes: list[str] | None = None
 
 
 def agora_utc() -> datetime:

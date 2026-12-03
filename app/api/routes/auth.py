@@ -3,6 +3,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.api.deps import permissoes_efetivas, usuario_atual
 from app.db.redis import get_redis
 from app.db.session import get_db
 from app.models.usuario import Usuario
@@ -17,6 +18,11 @@ from app.services.auth_service import (
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+@router.get("/me")
+def perfil(usuario=Depends(usuario_atual)):
+    return {"papel": usuario.papel, "username": usuario.username, "permissoes": permissoes_efetivas(usuario)}
 
 
 @router.post("/login", response_model=TokenResponse)

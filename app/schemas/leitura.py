@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.schemas.camera import DirecaoCamera
 
@@ -40,6 +40,13 @@ class MetadadosLeituraResponse(BaseModel):
     confianca_ocr: float | None
     bbox: list[int]
     modelo: str
+    recorte_disponivel: bool = Field(False, validation_alias="recorte_objeto")
+
+    @field_validator("recorte_disponivel", mode="before")
+    @classmethod
+    def tem_recorte(cls, valor):
+        return bool(valor)
+
     imgsz: int
     resultado: str
     motivo: str | None
@@ -48,6 +55,8 @@ class MetadadosLeituraResponse(BaseModel):
 
 class LeituraResponse(BaseModel):
     id: int
+    portaria_id: int | None = None
+    portaria: str | None = None
     direcao: DirecaoCamera | None
     status: str
     nome_arquivo: str

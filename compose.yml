@@ -9,12 +9,19 @@ services:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
+      minio:
+        condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       REDIS_URL: redis://redis:6379/0
+      API_ROOT_PATH: ${API_ROOT_PATH-/api}
       CORS_ORIGINS: ${CORS_ORIGINS-http://localhost:5173,http://127.0.0.1:5173}
       PYTHONUNBUFFERED: "1"
-      JWT_SECRET: ${JWT_SECRET}
+      JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET no .env}
       ACCESS_TOKEN_MINUTES: ${ACCESS_TOKEN_MINUTES}
       REFRESH_TOKEN_DAYS: ${REFRESH_TOKEN_DAYS}
       ADMIN_USERNAME: ${ADMIN_USERNAME}
@@ -27,23 +34,36 @@ services:
       ALPR_MAX_PENDING: ${ALPR_MAX_PENDING:-1000}
       ALPR_MAX_PENDING_BYTES: ${ALPR_MAX_PENDING_BYTES:-268435456}
       IMAGE_RETENTION_DAYS: ${IMAGE_RETENTION_DAYS:-30}
+      CAMERA_OFFLINE_SECONDS: ${CAMERA_OFFLINE_SECONDS:-90}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_BUCKET: ${MINIO_BUCKET:-evidencias}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?defina MINIO_ACCESS_KEY no .env}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?defina MINIO_SECRET_KEY no .env}
+      EVIDENCE_ENCRYPTION_KEY: ${EVIDENCE_ENCRYPTION_KEY:?defina EVIDENCE_ENCRYPTION_KEY no .env}
     ports:
-      - "${API_PORT}:8000"
+      - "127.0.0.1:${API_PORT:-8000}:8000"
     networks:
       - public
       - private
-    volumes:
-      - ./models:/app/models:ro
-      - ./logs:/app/logs
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=8)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
     restart: unless-stopped
 
   redis:
     image: redis:7-alpine
     container_name: alpr-redis
+    command: ["redis-server", "--appendonly", "yes"]
     ports:
-      - "6377:6379"
+      - "127.0.0.1:6377:6379"
+    volumes:
+      - redis_data:/data
     networks:
-      - public
       - private
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -60,17 +80,16 @@ services:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U alpr -d alpr"]
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 10s
       timeout: 5s
       retries: 5
     restart: unless-stopped
     networks:
-      - public
       - private
 
   postgres-migrations:
@@ -85,8 +104,27 @@ services:
       - ./db/migrations:/migrations:ro
     networks:
       - private
-    command: ["sh", "-c", "for file in /migrations/*.sql; do psql -h postgres -U \"${POSTGRES_USER}\" -d \"${POSTGRES_DB}\" -v ON_ERROR_STOP=1 -f \"$$file\"; done"]
+    command: ["sh", "-ec", "for file in /migrations/*.sql; do psql -h postgres -U \"${POSTGRES_USER}\" -d \"${POSTGRES_DB}\" -v ON_ERROR_STOP=1 --single-transaction -f \"$$file\"; done"]
     restart: "no"
+
+  minio:
+    build:
+      context: .
+      dockerfile: docker/minio.Dockerfile
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY}
+    volumes:
+      - minio_data:/data
+    networks:
+      - private
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9000/minio/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
 
 networks:
   public:
@@ -95,3 +133,5 @@ networks:
 
 volumes:
   postgres_data:
+  redis_data:
+  minio_data:

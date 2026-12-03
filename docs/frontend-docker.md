@@ -16,7 +16,7 @@ npm run build:server
 O comando gera `frontend/dist/` com `VITE_API_URL=/api`. O Git ignora essa pasta.
 O build usa `/api` mesmo se `.env.local`
 apontar para localhost. Essa variavel e usada durante o build, nao em runtime.
-Nenhuma variavel adicional e necessaria no backend para essa configuracao.
+O Compose da API já usa `API_ROOT_PATH=/api`, de modo que os links da API e o Swagger respeitam o prefixo.
 Como frontend e API usam o mesmo dominio, nao e necessario configurar CORS.
 
 ## Arquivos no container Nginx existente
@@ -89,7 +89,7 @@ Com o backend e o volume disponiveis, valide e recarregue:
 docker exec nome-do-nginx nginx -t
 docker exec nome-do-nginx nginx -s reload
 curl -I https://alpr.exemplo.com/
-curl https://alpr.exemplo.com/api/openapi.json
+curl https://alpr.exemplo.com/api/health/ready
 ```
 
 Recarregue o Nginx se o container do backend for recriado e mudar de IP.
